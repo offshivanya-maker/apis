@@ -90,6 +90,15 @@ function sanitizeResults(upstreamData, nonce) {
   );
 }
 
+async function safeKvPut(kv, key, value) {
+  try {
+    await kv.put(key, value);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 function adminHtml() {
   return `<!doctype html>
 <html lang="en">
@@ -341,17 +350,26 @@ export default {
       if (!isAdmin(req, env)) return json({ error: "Unauthorized" }, 401);
 
       if (req.method === "GET") {
-        const slugs = (await env.XENOPIAS_KV.get("slugs", "json")) || [];
         const apis = [];
-        for (const slug of slugs) {
-          const cfg = await env.XENOPIAS_KV.get(`api:${slug}`, "json");
-          if (cfg) {
-            const used = Number(
-              (await env.XENOPIAS_KV.get(`used:${cfg.key}`)) || 0
-            );
-            apis.push({ ...cfg, used });
+        let cursor = undefined;
+
+        do {
+          const listRes = await env.XENOPIAS_KV.list({
+            prefix: "api:",
+            cursor
+          });
+          for (const entry of listRes.keys) {
+            const cfg = await env.XENOPIAS_KV.get(entry.name, "json");
+            if (cfg) {
+              const used = Number(
+                (await env.XENOPIAS_KV.get(`used:${cfg.key}`)) || 0
+              );
+              apis.push({ ...cfg, used });
+            }
           }
-        }
+          cursor = listRes.list_complete ? undefined : listRes.cursor;
+        } while (cursor);
+
         return json({ apis });
       }
 
@@ -377,15 +395,18 @@ export default {
           active: true
         };
 
-        const slugs = new Set(
-          (await env.XENOPIAS_KV.get("slugs", "json")) || []
+        const saved = await safeKvPut(
+          env.XENOPIAS_KV,
+          `api:${slug}`,
+          JSON.stringify(cfg)
         );
-        slugs.add(slug);
-        await env.XENOPIAS_KV.put("slugs", JSON.stringify([...slugs]));
-        await env.XENOPIAS_KV.put(`api:${slug}`, JSON.stringify(cfg));
+        if (!saved) {
+          return json({ error: "KV storage full or write limit reached" }, 507);
+        }
+
         const existingUsed = await env.XENOPIAS_KV.get(`used:${key}`);
         if (existingUsed === null) {
-          await env.XENOPIAS_KV.put(`used:${key}`, "0");
+          await safeKvPut(env.XENOPIAS_KV, `used:${key}`, "0");
         }
 
         return json({ ok: true, api: cfg });
@@ -405,10 +426,18 @@ export default {
         }
         if (typeof body.active === "boolean") cfg.active = body.active;
         if (body.resetUsage) {
-          await env.XENOPIAS_KV.put(`used:${cfg.key}`, "0");
+          await safeKvPut(env.XENOPIAS_KV, `used:${cfg.key}`, "0");
         }
 
-        await env.XENOPIAS_KV.put(`api:${cfg.slug}`, JSON.stringify(cfg));
+        const saved = await safeKvPut(
+          env.XENOPIAS_KV,
+          `api:${cfg.slug}`,
+          JSON.stringify(cfg)
+        );
+        if (!saved) {
+          return json({ error: "KV storage full or write limit reached" }, 507);
+        }
+
         return json({ ok: true, api: cfg });
       }
     }
@@ -441,7 +470,7 @@ export default {
           429
         );
       }
-      await env.XENOPIAS_KV.put(`used:${key}`, String(used));
+      await safeKvPut(env.XENOPIAS_KV, `used:${key}`, String(used));
 
       const upstreamBase =
         env.UPSTREAM_BASE || "https://xenopia.up.railway.app";
