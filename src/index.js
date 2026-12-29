@@ -1,5 +1,6 @@
 const SIGNATURE_TEXT = "Api by @Xenopias";
 const REDIRECT_URL = "https://www.xenopias.com";
+const TAG_KEYS = ["tag", "_tag", "credit", "x_tag", "mark"];
 
 const UPSTREAM_MAP = {
   mobile: "/xenox/mobile",
@@ -30,21 +31,52 @@ function isAdmin(req, env) {
   return Boolean(env.ADMIN_SECRET && token === env.ADMIN_SECRET);
 }
 
-function sanitizeResults(upstreamData) {
+function hashInt(str) {
+  let h = 2166136261;
+  for (let i = 0; i < str.length; i++) {
+    h ^= str.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return h >>> 0;
+}
+
+function injectShiftingWatermark(item, seed) {
+  const entries = [];
+  for (const [k, v] of Object.entries(item || {})) {
+    if (k === "file_no" || k === "rn" || k === "api" || k === "key" || TAG_KEYS.includes(k)) {
+      continue;
+    }
+    entries.push([k, typeof v === "string" ? v.trim() : v]);
+  }
+
+  const h = hashInt(seed);
+  const tagKey = TAG_KEYS[h % TAG_KEYS.length];
+
+  // Preferred anchors: after name, mobile, or address (shifting per record & request)
+  const anchors = ["name", "mobile", "address"];
+  const preferredAnchor = anchors[h % anchors.length];
+
+  let insertAt = entries.findIndex(([k]) => k === preferredAnchor);
+  if (insertAt !== -1) {
+    insertAt += 1;
+  } else {
+    insertAt = entries.length ? (h % (entries.length + 1)) : 0;
+  }
+
+  entries.splice(insertAt, 0, [tagKey, SIGNATURE_TEXT]);
+  return Object.fromEntries(entries);
+}
+
+function sanitizeResults(upstreamData, nonce) {
   const rawList = Array.isArray(upstreamData?.results)
     ? upstreamData.results
     : Array.isArray(upstreamData)
       ? upstreamData
       : [];
 
-  return rawList.map((item) => {
-    const clean = {};
-    for (const [k, v] of Object.entries(item || {})) {
-      if (k === "file_no" || k === "rn" || k === "api" || k === "key") continue;
-      clean[k] = typeof v === "string" ? v.trim() : v;
-    }
-    return clean;
-  });
+  return rawList.map((item, idx) =>
+    injectShiftingWatermark(item, `${nonce}:${idx}:${item?.mobile || item?.name || ""}`)
+  );
 }
 
 function adminHtml() {
@@ -362,15 +394,15 @@ export default {
       const q = url.searchParams.get("q") || "";
 
       const cfg = await env.XENOPIAS_KV.get(`api:${slug}`, "json");
-      if (!cfg) return json({ tag: SIGNATURE_TEXT, error: "API not found" }, 404);
-      if (!cfg.active || cfg.key !== key) return json({ tag: SIGNATURE_TEXT, error: "Invalid or inactive key" }, 401);
+      if (!cfg) return json({ error: "API not found" }, 404);
+      if (!cfg.active || cfg.key !== key) return json({ error: "Invalid or inactive key" }, 401);
       if (Date.now() > cfg.expiresAt) {
-        return json({ tag: SIGNATURE_TEXT, expiry: new Date(cfg.expiresAt).toISOString(), error: "Key expired" }, 403);
+        return json({ expiry: new Date(cfg.expiresAt).toISOString(), error: "Key expired" }, 403);
       }
 
       const used = Number((await env.XENOPIAS_KV.get(`used:${key}`)) || 0) + 1;
       if (used > cfg.limit) {
-        return json({ tag: SIGNATURE_TEXT, expiry: new Date(cfg.expiresAt).toISOString(), error: "Request limit exceeded" }, 429);
+        return json({ expiry: new Date(cfg.expiresAt).toISOString(), error: "Request limit exceeded" }, 429);
       }
       await env.XENOPIAS_KV.put(`used:${key}`, String(used));
 
@@ -380,17 +412,17 @@ export default {
 
       const upstreamRes = await fetch(upstreamUrl);
       const upstreamData = await upstreamRes.json().catch(() => ({}));
+      const nonce = randomHex(6);
 
       return json(
         {
-          tag: SIGNATURE_TEXT,
           expiry: new Date(cfg.expiresAt).toISOString(),
-          results: sanitizeResults(upstreamData)
+          results: sanitizeResults(upstreamData, nonce)
         },
         upstreamRes.status
       );
     }
 
-    return json({ tag: SIGNATURE_TEXT, error: "Not found" }, 404);
+    return json({ error: "Not found" }, 404);
   }
 };
