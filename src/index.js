@@ -422,7 +422,7 @@ export default {
           cfg.limit = Math.max(1, body.limit);
         }
         if (typeof body.validDays === "number") {
-          cfg.expiresAt = Date.now() + body.validDays * 86400 * 1000;
+          cfg.expiresAt = Date.now() + validDays * 86400 * 1000;
         }
         if (typeof body.active === "boolean") cfg.active = body.active;
         if (body.resetUsage) {
@@ -455,7 +455,12 @@ export default {
       }
       if (Date.now() > cfg.expiresAt) {
         return json(
-          { expiry: new Date(cfg.expiresAt).toISOString(), error: "Key expired" },
+          {
+            type: cfg.type,
+            query: q,
+            expiry: new Date(cfg.expiresAt).toISOString(),
+            error: "Key expired"
+          },
           403
         );
       }
@@ -464,6 +469,8 @@ export default {
       if (used > cfg.limit) {
         return json(
           {
+            type: cfg.type,
+            query: q,
             expiry: new Date(cfg.expiresAt).toISOString(),
             error: "Request limit exceeded"
           },
@@ -492,6 +499,8 @@ export default {
       if (isNotFound) {
         return json(
           {
+            type: cfg.type,
+            query: q,
             expiry: new Date(cfg.expiresAt).toISOString(),
             tag: SIGNATURE_TEXT,
             channel: CHANNEL_HANDLE,
@@ -503,6 +512,8 @@ export default {
 
       return json(
         {
+          type: cfg.type,
+          query: q,
           expiry: new Date(cfg.expiresAt).toISOString(),
           results
         },
