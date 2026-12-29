@@ -1,0 +1,11 @@
+name = "xenopias-gateway"
+main = "src/index.js"
+compatibility_date = "2026-12-01"
+
+[[kv_namespaces]]
+binding = "XENOPIAS_KV"
+id = "REPLACE_WITH_KV_NAMESPACE_ID"
+
+[vars]
+UPSTREAM_BASE = "https://xenopia.up.railway.app"
+RAILWAY_XENOX_KEY = "xenox"
