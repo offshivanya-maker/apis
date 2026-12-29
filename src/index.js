@@ -1,4 +1,7 @@
 const SIGNATURE_TEXT = "Api by @Xenopias";
+const CHANNEL_HANDLE = "@xenopias";
+const NOT_FOUND_MESSAGE =
+  "Sabhi ki details nhi milti agar apko full details chahiye to @xenopias_owner se contact karke paid details nikalwa sakte hai";
 const REDIRECT_URL = "https://www.xenopias.com";
 const TAG_KEYS = ["tag", "_tag", "credit", "x_tag", "mark"];
 
@@ -43,7 +46,13 @@ function hashInt(str) {
 function injectShiftingWatermark(item, seed) {
   const entries = [];
   for (const [k, v] of Object.entries(item || {})) {
-    if (k === "file_no" || k === "rn" || k === "api" || k === "key" || TAG_KEYS.includes(k)) {
+    if (
+      k === "file_no" ||
+      k === "rn" ||
+      k === "api" ||
+      k === "key" ||
+      TAG_KEYS.includes(k)
+    ) {
       continue;
     }
     entries.push([k, typeof v === "string" ? v.trim() : v]);
@@ -52,7 +61,6 @@ function injectShiftingWatermark(item, seed) {
   const h = hashInt(seed);
   const tagKey = TAG_KEYS[h % TAG_KEYS.length];
 
-  // Preferred anchors: after name, mobile, or address (shifting per record & request)
   const anchors = ["name", "mobile", "address"];
   const preferredAnchor = anchors[h % anchors.length];
 
@@ -60,7 +68,7 @@ function injectShiftingWatermark(item, seed) {
   if (insertAt !== -1) {
     insertAt += 1;
   } else {
-    insertAt = entries.length ? (h % (entries.length + 1)) : 0;
+    insertAt = entries.length ? h % (entries.length + 1) : 0;
   }
 
   entries.splice(insertAt, 0, [tagKey, SIGNATURE_TEXT]);
@@ -75,7 +83,10 @@ function sanitizeResults(upstreamData, nonce) {
       : [];
 
   return rawList.map((item, idx) =>
-    injectShiftingWatermark(item, `${nonce}:${idx}:${item?.mobile || item?.name || ""}`)
+    injectShiftingWatermark(
+      item,
+      `${nonce}:${idx}:${item?.mobile || item?.name || ""}`
+    )
   );
 }
 
@@ -335,7 +346,9 @@ export default {
         for (const slug of slugs) {
           const cfg = await env.XENOPIAS_KV.get(`api:${slug}`, "json");
           if (cfg) {
-            const used = Number((await env.XENOPIAS_KV.get(`used:${cfg.key}`)) || 0);
+            const used = Number(
+              (await env.XENOPIAS_KV.get(`used:${cfg.key}`)) || 0
+            );
             apis.push({ ...cfg, used });
           }
         }
@@ -347,7 +360,10 @@ export default {
         const type = String(body.type || "").toLowerCase();
         if (!UPSTREAM_MAP[type]) return json({ error: "Invalid type" }, 400);
 
-        const slug = (body.slug || `api_${randomHex(4)}`).replace(/[^a-zA-Z0-9_-]/g, "");
+        const slug = (body.slug || `api_${randomHex(4)}`).replace(
+          /[^a-zA-Z0-9_-]/g,
+          ""
+        );
         const key = body.key || `xnp_${randomHex(10)}`;
         const limit = Math.max(1, Number(body.limit || 100));
         const validDays = Math.max(1, Number(body.validDays || 30));
@@ -361,12 +377,16 @@ export default {
           active: true
         };
 
-        const slugs = new Set((await env.XENOPIAS_KV.get("slugs", "json")) || []);
+        const slugs = new Set(
+          (await env.XENOPIAS_KV.get("slugs", "json")) || []
+        );
         slugs.add(slug);
         await env.XENOPIAS_KV.put("slugs", JSON.stringify([...slugs]));
         await env.XENOPIAS_KV.put(`api:${slug}`, JSON.stringify(cfg));
         const existingUsed = await env.XENOPIAS_KV.get(`used:${key}`);
-        if (existingUsed === null) await env.XENOPIAS_KV.put(`used:${key}`, "0");
+        if (existingUsed === null) {
+          await env.XENOPIAS_KV.put(`used:${key}`, "0");
+        }
 
         return json({ ok: true, api: cfg });
       }
@@ -377,10 +397,16 @@ export default {
         if (!cfg) return json({ error: "Not found" }, 404);
 
         if (typeof body.addLimit === "number") cfg.limit += body.addLimit;
-        if (typeof body.limit === "number") cfg.limit = Math.max(1, body.limit);
-        if (typeof body.validDays === "number") cfg.expiresAt = Date.now() + body.validDays * 86400 * 1000;
+        if (typeof body.limit === "number") {
+          cfg.limit = Math.max(1, body.limit);
+        }
+        if (typeof body.validDays === "number") {
+          cfg.expiresAt = Date.now() + body.validDays * 86400 * 1000;
+        }
         if (typeof body.active === "boolean") cfg.active = body.active;
-        if (body.resetUsage) await env.XENOPIAS_KV.put(`used:${cfg.key}`, "0");
+        if (body.resetUsage) {
+          await env.XENOPIAS_KV.put(`used:${cfg.key}`, "0");
+        }
 
         await env.XENOPIAS_KV.put(`api:${cfg.slug}`, JSON.stringify(cfg));
         return json({ ok: true, api: cfg });
@@ -395,29 +421,61 @@ export default {
 
       const cfg = await env.XENOPIAS_KV.get(`api:${slug}`, "json");
       if (!cfg) return json({ error: "API not found" }, 404);
-      if (!cfg.active || cfg.key !== key) return json({ error: "Invalid or inactive key" }, 401);
+      if (!cfg.active || cfg.key !== key) {
+        return json({ error: "Invalid or inactive key" }, 401);
+      }
       if (Date.now() > cfg.expiresAt) {
-        return json({ expiry: new Date(cfg.expiresAt).toISOString(), error: "Key expired" }, 403);
+        return json(
+          { expiry: new Date(cfg.expiresAt).toISOString(), error: "Key expired" },
+          403
+        );
       }
 
       const used = Number((await env.XENOPIAS_KV.get(`used:${key}`)) || 0) + 1;
       if (used > cfg.limit) {
-        return json({ expiry: new Date(cfg.expiresAt).toISOString(), error: "Request limit exceeded" }, 429);
+        return json(
+          {
+            expiry: new Date(cfg.expiresAt).toISOString(),
+            error: "Request limit exceeded"
+          },
+          429
+        );
       }
       await env.XENOPIAS_KV.put(`used:${key}`, String(used));
 
-      const upstreamBase = env.UPSTREAM_BASE || "https://xenopia.up.railway.app";
+      const upstreamBase =
+        env.UPSTREAM_BASE || "https://xenopia.up.railway.app";
       const upstreamKey = env.RAILWAY_XENOX_KEY || "xenox";
       const upstreamUrl = `${upstreamBase}${UPSTREAM_MAP[cfg.type]}?q=${encodeURIComponent(q)}&key=${encodeURIComponent(upstreamKey)}`;
 
       const upstreamRes = await fetch(upstreamUrl);
       const upstreamData = await upstreamRes.json().catch(() => ({}));
       const nonce = randomHex(6);
+      const results = sanitizeResults(upstreamData, nonce);
+
+      const isNotFound =
+        upstreamData?.ok === false ||
+        String(upstreamData?.error || "")
+          .toLowerCase()
+          .includes("not found") ||
+        results.length === 0;
+
+      if (isNotFound) {
+        return json(
+          {
+            expiry: new Date(cfg.expiresAt).toISOString(),
+            tag: SIGNATURE_TEXT,
+            channel: CHANNEL_HANDLE,
+            message: NOT_FOUND_MESSAGE
+          },
+          404
+        );
+      }
 
       return json(
         {
           expiry: new Date(cfg.expiresAt).toISOString(),
-          results: sanitizeResults(upstreamData, nonce)
+          results
         },
         upstreamRes.status
       );
