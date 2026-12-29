@@ -3,7 +3,7 @@ main = "src/index.js"
 compatibility_date = "2026-12-01"
 
 [[kv_namespaces]]
-binding = "wrangler"
+binding = "XENOPIAS_KV"
 id = "873384145bb8438fab4958bd17043ad5"
 
 [vars]
